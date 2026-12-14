@@ -882,25 +882,57 @@ static void spawn_err_reader(int err_fd, const char *pfx, const char *needle, at
     pthread_detach(t);
 }
 
+/* first file in dir whose name starts with prefix and ends with ext, or NULL */
+static const char *dir_match(char *out, size_t outn, const char *dir,
+                             const char *prefix, const char *ext) {
+    DIR *d = opendir(dir ? dir : ".");
+    if (!d) return NULL;
+    struct dirent *e;
+    size_t pl = strlen(prefix), el = strlen(ext);
+    const char *hit = NULL;
+    while ((e = readdir(d))) {
+        size_t nl = strlen(e->d_name);
+        if (nl > pl + el && !strncmp(e->d_name, prefix, pl) &&
+            !strcmp(e->d_name + nl - el, ext)) { hit = e->d_name; break; }
+    }
+    if (hit) snprintf(out, outn, "%s/%s", dir, hit);
+    closedir(d);
+    return hit ? out : NULL;
+}
+
 static void tts_start(int listen_fd) {
     (void)listen_fd;
-    static char script[4096];
-    const char *py = getenv("LLB_TTS_PYTHON") ? getenv("LLB_TTS_PYTHON") : "python3";
+    static char script[4096], bin[4096], model[4096], codec[4096];
+    const char *b  = getenv("LLB_TTS_BIN");
     const char *sc = getenv("LLB_TTS_SCRIPT");
-    if (!sc) self_sibling("kokoro_tts.py", script, sizeof script, engine_argv[0]), sc = script;
-    if (!*sc || access(sc, R_OK)) fprintf(stderr, "serve: --tts: %s: %s (set LLB_TTS_SCRIPT)\n", sc, strerror(errno)), exit(2);
+    if (!b && !sc) self_sibling("llb-speak", bin, sizeof bin, engine_argv[0]),
+                   b = access(bin, R_OK) ? NULL : bin;
+    const char *m = NULL, *co = NULL, *needle = "kokoro: ready";
+    if (b) {
+        needle = "llb-speak] ready";
+        if (!(m = getenv("LLB_TTS_MODEL"))) m = dir_match(model, sizeof model, tts_dir, "qwen-talker-", ".gguf");
+        if (!(co = getenv("LLB_TTS_CODEC"))) co = dir_match(codec, sizeof codec, tts_dir, "qwen-tokenizer-", ".gguf");
+        if (!m || !co)
+            fprintf(stderr, "serve: --tts: no qwen-talker-*.gguf/qwen-tokenizer-*.gguf in %s (set LLB_TTS_MODEL/LLB_TTS_CODEC)\n",
+                    tts_dir), exit(2);
+    } else {
+        if (!sc) self_sibling("kokoro_tts.py", script, sizeof script, engine_argv[0]), sc = script;
+        if (!*sc || access(sc, R_OK)) fprintf(stderr, "serve: --tts: %s: %s (set LLB_TTS_SCRIPT)\n", sc, strerror(errno)), exit(2);
+    }
+    const char *py = getenv("LLB_TTS_PYTHON") ? getenv("LLB_TTS_PYTHON") : "python3";
     int in[2], out[2], err[2];
     if (pipe_cloexec(in) || pipe_cloexec(out) || pipe_cloexec(err)) perror("pipe"), exit(1);
     if ((tts_pid = fork()) < 0) perror("fork"), exit(1);
     if (!tts_pid) {
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
         close_extra_fds();
-        execlp(py, py, sc, "worker", "--dir", tts_dir, (char *)NULL);
+        if (b) execlp(b, b, "--model", m, "--codec", co, "--dir", tts_dir, (char *)NULL);
+        else   execlp(py, py, sc, "worker", "--dir", tts_dir, (char *)NULL);
         _exit(127);
     }
     close(in[0]), close(out[1]), close(err[1]);
     tts_in = fdopen(in[1], "w"), tts_out = fdopen(out[0], "r");
-    spawn_err_reader(err[0], "tts: ", "kokoro: ready", &tts_ready, &tts_dead);
+    spawn_err_reader(err[0], "tts: ", needle, &tts_ready, &tts_dead);
 }
 
 static jv *tts_call(const char *req, char **payload, size_t *n, const char **err) {
