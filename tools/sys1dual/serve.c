@@ -652,39 +652,63 @@ bad:
     return 1;
 }
 
+/* the engine child's env: LLB_SYS1 selects the JSON-line server mode, the EOG ids
+ * end a reply early, the spec/MTP vars must not leak from the caller. */
+static void engine_child_env(Slot *s) {
+#ifdef _WIN32
+    /* XPLAT-WIN: dual.c requires TMPDIR for its hidden-state scratch; Windows only
+     * sets TMP/TEMP. */
+    if (!getenv("TMPDIR") || !*getenv("TMPDIR")) {
+        const char *t = getenv("TEMP");
+        if (!t || !*t) t = getenv("TMP");
+        if (t && *t) setenv("TMPDIR", t, 1);
+    }
+#endif
+    setenv("LLB_SYS1", "1", 1);
+    setenv("LLB_SYS1_STREAM", "1", 1);
+    setenv("LLB_GEN_EOG", inkling_mode ? "200006,199999" : (gemma4_mode ? "106,1" : "248046,248044"), 0);
+    unsetenv("LLB_SPEC"), unsetenv("LLB_MTP"), unsetenv("LLB_DUMP_HIDDEN");
+    if (decide_path > 0) {
+        setenv("LLB_PREFILL", "fast", 1), setenv("LLB_PREFIX_CACHE", "1", 1);
+        setenv("LLB_SAMPLE", "preset=greedy", 0);
+    } else {
+        if (prefill_fast) setenv("LLB_PREFILL", "fast", 1);
+        else unsetenv("LLB_PREFILL");
+        const char *csd = getenv("LLB_COWRIE_STATE_DIR");
+        if (prefix_cache || (csd && *csd && (!getenv("LLB_PREFIX_CACHE") || strcmp(getenv("LLB_PREFIX_CACHE"), "0") != 0)))
+            setenv("LLB_PREFIX_CACHE", "1", 1);
+        else unsetenv("LLB_PREFIX_CACHE");
+    }
+    if (metrics_base) {
+        char mp[16];
+        snprintf(mp, sizeof mp, "%d", metrics_base + s->idx);
+        setenv("LLB_METRICS_PORT", mp, 1);
+    }
+}
+
 static void engine_start(Slot *s, char **argv) {
     int in[2], out[2], err[2];
     if (pipe_cloexec(in) || pipe_cloexec(out) || pipe_cloexec(err)) perror("pipe"), exit(1);
     s->has_sigusr1 = 0;
+#ifdef _WIN32
+    /* XPLAT-WIN: no fork. The child env is applied in the parent — only engine
+     * spawns run this code and each respawn rewrites it — and llbw_spawn_process
+     * does CreateProcess with the pipe ends as the child's std handles. */
+    engine_child_env(s);
+    pid_t engine_pid = s->pid = llbw_spawn_process(argv[0], argv, in[0], out[1], err[1]);
+    if (engine_pid < 0) perror("spawn engine"), exit(1);
+#else
     pid_t engine_pid = s->pid = fork();
     if (engine_pid < 0) perror("fork"), exit(1);
     if (!engine_pid) {
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
         close_extra_fds();
-        setenv("LLB_SYS1", "1", 1);
-        setenv("LLB_SYS1_STREAM", "1", 1);
-        setenv("LLB_GEN_EOG", inkling_mode ? "200006,199999" : (gemma4_mode ? "106,1" : "248046,248044"), 0);
-        unsetenv("LLB_SPEC"), unsetenv("LLB_MTP"), unsetenv("LLB_DUMP_HIDDEN");
-        if (decide_path > 0) {
-            setenv("LLB_PREFILL", "fast", 1), setenv("LLB_PREFIX_CACHE", "1", 1);
-            setenv("LLB_SAMPLE", "preset=greedy", 0);
-        } else {
-            if (prefill_fast) setenv("LLB_PREFILL", "fast", 1);
-            else unsetenv("LLB_PREFILL");
-            const char *csd = getenv("LLB_COWRIE_STATE_DIR");
-            if (prefix_cache || (csd && *csd && (!getenv("LLB_PREFIX_CACHE") || strcmp(getenv("LLB_PREFIX_CACHE"), "0") != 0)))
-                setenv("LLB_PREFIX_CACHE", "1", 1);
-            else unsetenv("LLB_PREFIX_CACHE");
-        }
-        if (metrics_base) {
-            char mp[16];
-            snprintf(mp, sizeof mp, "%d", metrics_base + s->idx);
-            setenv("LLB_METRICS_PORT", mp, 1);
-        }
+        engine_child_env(s);
         execv(argv[0], argv);
         perror("execv engine");
         _exit(127);
     }
+#endif
     close(in[0]), close(out[1]), close(err[1]);
     s->in = fdopen(in[1], "w");
     s->out = fdopen(out[0], "r");
