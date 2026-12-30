@@ -197,6 +197,19 @@ def go11(is2: Bool, f1: String, f2: String, f3: String, ns: List<String>) -> IO(
     case False{}:
       go.conv(f1, f2, f3, ns)
 
+# 9-arg ops share os + 2 files + 6-name tail; op picks the parse
+def go9(is8: Bool, f1: String, f2: String, ns: List<String>) -> IO(Unit):
+  match is8:
+    case True{}:
+      go.taps(f1, f2, ns)
+    case False{}:
+      match ns:
+        case Con{f3, Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Nil{}}}}}}}:
+          go.tconv(f1, f2, f3,
+            Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Nil{}}}}}})
+        case _:
+          IO.die(Unit, 2, "usage: dac_test <op> <files> <dims>")
+
 # snake and ln share the 6-arg shape; the op picks which
 def go5(is5: Bool, f1: String, f2: String, f3: String, n1: String, n2: String) -> IO(Unit):
   match is5:
@@ -221,7 +234,10 @@ def go(args: List<String>) -> IO(Unit):
         go11(U32.is_eq(op, 2), f1, f2, f3,
           Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Con{n6, Con{n7, Nil{}}}}}}}})
     case Con{os, Con{f1, Con{f2, Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Con{n6, Nil{}}}}}}}}}}:
-      go.taps(f1, f2, Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Con{n6, Nil{}}}}}}})
+      do IO<Unit>:
+        op : U32 <- I.io.u32(os)
+        go9(U32.is_eq(op, 8), f1, f2,
+          Con{n1, Con{n2, Con{n3, Con{n4, Con{n5, Con{n6, Nil{}}}}}}})
     case Con{os, Con{f1, Con{f2, Con{f3, Con{n1, Con{n2, Nil{}}}}}}}:
       do IO<Unit>:
         op : U32 <- I.io.u32(os)

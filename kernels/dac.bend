@@ -65,7 +65,7 @@ def conv.out(d: Nat, w: Array<F32>, x: Array<F32>) -> Array<F32>:
       ALeaf{K.fst(K.dot(w, x))}
     case 1n+p0 ANode{l, r}:
       +p = p0
-      K.both(Array.clone(F32, x),
+      K.both(Array.fork(F32, x),
         xa => conv.out(p, l, xa), xb => conv.out(p, r, xb))
     case _ _:
       ALeaf{0.0}
@@ -101,7 +101,7 @@ def conv.taps(dk: Nat, +kb: U32, +dout: Nat, +dT: Nat, w: Array<F32>, +dil: U32,
       +h = (1 << p : U32)
       conv.tp(xa => conv.taps(p, kb, dout, dT, wl, dil, xa, anchor),
         xb => conv.taps(p, (kb + h : U32), dout, dT, wr, dil, xb, anchor),
-        Array.clone(F32, x))
+        Array.fork(F32, x))
     case _ _:
       zerov(dout)
 
@@ -135,7 +135,7 @@ def conv.chunk(dTo: Nat, +dk: Nat, +dout: Nat, +dT: Nat, w: Array<F32>, b: Array
       conv.tri(
         wa => ba => xa => conv.chunk(p, dk, dout, dT, wa, ba, s, dil, xa, t0),
         wb => bj => xb => conv.chunk(p, dk, dout, dT, wb, bj, s, dil, xb, (t0 + h : U32)),
-        Array.clone(F32, w), Array.clone(F32, b), Array.clone(F32, x))
+        Array.fork(F32, w), Array.fork(F32, b), Array.fork(F32, x))
 
 # probe: emit each leaf's anchor (t0*s) — isolates chunk recursion plumbing
 def probe.anchors(dTo: Nat, +s: U32, +t0: U32) -> Array<F32>:
@@ -158,8 +158,8 @@ def probe.anchors2(dTo: Nat, +s: U32, +t0: U32) -> Array<F32>:
       conv.tri(
         a => b => c => probe.anchors2(p, s, t0),
         a2 => b2 => c2 => probe.anchors2(p, s, (t0 + h : U32)),
-        Array.clone(F32, ALeaf{0.0}), Array.clone(F32, ALeaf{0.0}),
-        Array.clone(F32, ALeaf{0.0}))
+        Array.fork(F32, ALeaf{0.0}), Array.fork(F32, ALeaf{0.0}),
+        Array.fork(F32, ALeaf{0.0}))
 
 # probe3: conv.taps at a fixed anchor — isolates the tap path below chunk
 def probe.taps(dk: Nat, +dout: Nat, +dT: Nat, w: Array<F32>, +dil: U32,
@@ -190,7 +190,7 @@ def tconv.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dout: Nat, +dT: Nat, w: Array<F32
       conv.tri(
         wa => ba => xa => tconv.chunk(p, ds, dj, dout, dT, wa, ba, s, xa, u0),
         wb => bj => xb => tconv.chunk(p, ds, dj, dout, dT, wb, bj, s, xb, (u0 + h : U32)),
-        Array.clone(F32, w), Array.clone(F32, b), Array.clone(F32, x))
+        Array.fork(F32, w), Array.fork(F32, b), Array.fork(F32, x))
 
 # SnakeBeta: y = x + sin^2(a*x) * inv_b  (a = exp(alpha), inv_b = 1/(exp(beta)+1e-9),
 # both [C] broadcast over frames, de-logged once at pack load)
@@ -234,7 +234,7 @@ def snake(dT: Nat, +dC: Nat, x: Array<F32>, a: Array<F32>, ib: Array<F32>) -> Ar
       snake.bi(
         xx2 => a2 => b2 => snake(p, dC, xx2, a2, b2),
         xx3 => a3 => b3 => snake(p, dC, xx3, a3, b3),
-        Array.clone(F32, a), Array.clone(F32, ib), xl, xr)
+        Array.fork(F32, a), Array.fork(F32, ib), xl, xr)
     case _ _:
       x
 
@@ -286,10 +286,10 @@ def layernorm.go(+n: F32, +e: F32, xx: Array<F32> & Array<F32>,
   w: Array<F32>, b: Array<F32>) -> Array<F32>:
   (x1, x2) = xx
   +m = (K.tsum(x1) / n : F32)
-  layernorm.fin(m, n, e, Array.clone(F32, x2), w, b)
+  layernorm.fin(m, n, e, Array.fork(F32, x2), w, b)
 
 def layernorm(x: Array<F32>, w: Array<F32>, b: Array<F32>, +n: F32, +e: F32) -> Array<F32>:
-  layernorm.go(n, e, Array.clone(F32, x), w, b)
+  layernorm.go(n, e, Array.fork(F32, x), w, b)
 
 # unpacks two clone pairs, applies fa/fb once each into an ANode
 def layernorm.bi(fa: Array<F32> -> Array<F32> -> Array<F32> -> F32 -> F32 -> Array<F32>,
@@ -311,6 +311,6 @@ def layernorm.t(dT: Nat, +dC: Nat, x: Array<F32>, w: Array<F32>, b: Array<F32>,
       layernorm.bi(
         xx2 => w2 => b2 => n2 => e2 => layernorm.t(p, dC, xx2, w2, b2, n2, e2),
         xx3 => w3 => b3 => n3 => e3 => layernorm.t(p, dC, xx3, w3, b3, n3, e3),
-        Array.clone(F32, w), Array.clone(F32, b), xl, xr, n, e)
+        Array.fork(F32, w), Array.fork(F32, b), xl, xr, n, e)
     case _ _:
       x
