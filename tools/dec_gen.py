@@ -109,6 +109,7 @@ def main():
     put("tail_w", tw); put("tail_b", bias(1, rng))
 
     open(f"{out}/dec_pack.bin", "wb").write(blob)
+    import json; json.dump(offs, open(f"{out}/offs.json", "w"))
     rng_input = rng
     x = rng_input.standard_normal((T0, C0)).astype(np.float32) * 0.5
     x.tofile(f"{out}/x.bin")

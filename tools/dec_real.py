@@ -167,6 +167,7 @@ def main():
     put("tail_b", tailb)
 
     open(f"{out}/dec_pack.bin", "wb").write(blob)
+    import json; json.dump(offs, open(f"{out}/offs.json", "w"))
 
     rng = np.random.default_rng(11)
     x = rng.standard_normal((T0, C0)).astype(np.float32) * 0.5
