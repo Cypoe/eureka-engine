@@ -832,12 +832,22 @@ static jv *vis_daemon_call(const char *cmd_json, const char **err_out) {
 // ---- TTS / Ear / Glue sidecars ----------------------------------------------
 static void self_sibling(const char *name, char *dst, size_t cap, const char *fallback_bin) {
     dst[0] = 0;
-#ifdef __linux__
+#if defined(__linux__) || defined(_WIN32)
     ssize_t n = readlink("/proc/self/exe", dst, cap - 64);
     if (n > 0) {
         dst[n] = 0;
         char *sl = strrchr(dst, '/');
-        if (sl) { snprintf(sl + 1, cap - (size_t)(sl + 1 - dst), "%s", name); if (!access(dst, R_OK)) return; }
+        char *bs = strrchr(dst, '\\');
+        if (bs && (!sl || bs > sl)) sl = bs;
+        if (sl) {
+            snprintf(sl + 1, cap - (size_t)(sl + 1 - dst), "%s", name);
+            if (!access(dst, R_OK)) return;
+#ifdef _WIN32
+            /* XPLAT-WIN: sibling executables carry .exe; script siblings don't. */
+            snprintf(sl + 1, cap - (size_t)(sl + 1 - dst), "%s.exe", name);
+            if (!access(dst, R_OK)) return;
+#endif
+        }
     }
 #endif
     if (fallback_bin) {
@@ -922,6 +932,25 @@ static void tts_start(int listen_fd) {
     const char *py = getenv("LLB_TTS_PYTHON") ? getenv("LLB_TTS_PYTHON") : "python3";
     int in[2], out[2], err[2];
     if (pipe_cloexec(in) || pipe_cloexec(out) || pipe_cloexec(err)) perror("pipe"), exit(1);
+#ifdef _WIN32
+    /* XPLAT-WIN: no fork — same argv, spawned via CreateProcess. */
+    char *wargv[8];
+    int wi = 0;
+    if (b) {
+        wargv[wi++] = (char *)b;
+        wargv[wi++] = "--model"; wargv[wi++] = (char *)m;
+        wargv[wi++] = "--codec"; wargv[wi++] = (char *)co;
+        wargv[wi++] = "--dir";   wargv[wi++] = (char *)tts_dir;
+    } else {
+        wargv[wi++] = (char *)py;
+        wargv[wi++] = (char *)sc;
+        wargv[wi++] = "worker";
+        wargv[wi++] = "--dir";   wargv[wi++] = (char *)tts_dir;
+    }
+    wargv[wi] = NULL;
+    if ((tts_pid = llbw_spawn_process(wargv[0], wargv, in[0], out[1], err[1])) < 0)
+        perror("spawn tts"), exit(1);
+#else
     if ((tts_pid = fork()) < 0) perror("fork"), exit(1);
     if (!tts_pid) {
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
@@ -930,6 +959,7 @@ static void tts_start(int listen_fd) {
         else   execlp(py, py, sc, "worker", "--dir", tts_dir, (char *)NULL);
         _exit(127);
     }
+#endif
     close(in[0]), close(out[1]), close(err[1]);
     tts_in = fdopen(in[1], "w"), tts_out = fdopen(out[0], "r");
     spawn_err_reader(err[0], "tts: ", needle, &tts_ready, &tts_dead);
@@ -974,6 +1004,18 @@ static void ear_start(int listen_fd) {
         fprintf(stderr, "serve: --ear: missing llb-ear or model files in %s\n", ear_dir), exit(2);
     int in[2], out[2], err[2];
     if (pipe_cloexec(in) || pipe_cloexec(out) || pipe_cloexec(err)) perror("pipe"), exit(1);
+#ifdef _WIN32
+    char *earv[7];
+    int ei = 0;
+    earv[ei++] = (char *)b;
+    earv[ei++] = "worker";
+    earv[ei++] = "--llm";    earv[ei++] = (char *)l;
+    earv[ei++] = "--mmproj"; earv[ei++] = (char *)m;
+    if (ear_llm_cpu) earv[ei++] = "--llm-cpu";
+    earv[ei] = NULL;
+    if ((ear_pid = llbw_spawn_process(earv[0], earv, in[0], out[1], err[1])) < 0)
+        perror("spawn ear"), exit(1);
+#else
     if ((ear_pid = fork()) < 0) perror("fork"), exit(1);
     if (!ear_pid) {
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
@@ -982,6 +1024,7 @@ static void ear_start(int listen_fd) {
         else execl(b, b, "worker", "--llm", l, "--mmproj", m, (char *)NULL);
         _exit(127);
     }
+#endif
     close(in[0]), close(out[1]), close(err[1]);
     ear_in = fdopen(in[1], "w"), ear_out = fdopen(out[0], "r");
     spawn_err_reader(err[0], "ear: ", "ear: ready", &ear_ready, &ear_dead);
@@ -1013,6 +1056,12 @@ static jv *ear_call(const char *path, const char *sha, int n, const char **err, 
 static void glue_start(void) {
     int in[2], out[2], err[2];
     if (pipe_cloexec(in) || pipe_cloexec(out) || pipe_cloexec(err)) perror("pipe"), exit(1);
+#ifdef _WIN32
+    char *gv[] = {(char *)glue_py, "-I", (char *)glue_rows, "worker", "--pack", (char *)glue_pack,
+                  "--gguf", getenv("LLB_GGUF"), "--cache", (char *)glue_cache, NULL};
+    if ((glue_pid = llbw_spawn_process(gv[0], gv, in[0], out[1], err[1])) < 0)
+        perror("spawn glue"), exit(1);
+#else
     if ((glue_pid = fork()) < 0) perror("fork"), exit(1);
     if (!glue_pid) {
         dup2(in[0], 0), dup2(out[1], 1), dup2(err[1], 2);
@@ -1022,6 +1071,7 @@ static void glue_start(void) {
         execvp(av[0], av);
         _exit(127);
     }
+#endif
     close(in[0]), close(out[1]), close(err[1]);
     glue_in = fdopen(in[1], "w"), glue_out = fdopen(out[0], "r");
     spawn_err_reader(err[0], "glue: ", "glue worker ready", &glue_ready, &glue_dead);
