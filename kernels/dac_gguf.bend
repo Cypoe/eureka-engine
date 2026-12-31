@@ -120,29 +120,30 @@ def conv.f16t.tap.go(ok: Bool, +dT: Nat, +dCi: Nat, +dout: Nat, +rst: U32,
 
 def conv.f16t.tap(+dT: Nat, +dCi: Nat, +dout: Nat, +rst: U32, +st: U32,
   +c: U32, +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>, +anchor: U32,
-  +k: U32, +kb: U32, +ks: U32, +dil: U32, +nk: U32) -> Array<F32>:
+  +k: U32, +kb: U32, +ks: U32, +dil: U32, +nk: U32, +rev: Bool) -> Array<F32>:
   +lag = (k * dil : U32)
+  +wk = Bool.pick(U32, rev, ((nk - 1 - k) : U32), (k : U32))
   conv.f16t.tap.go(Bool.and((lag <= anchor : U32), (k < nk : U32)),
     dT, dCi, dout, rst, st, c, n,
-    (at + ((kb + (k * ks : U32)) * 2 : U32) : U32), bs, x,
+    (at + ((kb + (wk * ks : U32)) * 2 : U32) : U32), bs, x,
     (anchor - lag : U32))
 
 def conv.f16t.taps(dk: Nat, +k0: U32, +dT: Nat, +dCi: Nat, +dout: Nat,
   +rst: U32, +st: U32, +c: U32, +n: U32, +at: U32, +bs: Bytes(),
   x: Array<F32>, +anchor: U32, +kb: U32, +ks: U32, +dil: U32,
-  +nk: U32) -> Array<F32>:
+  +nk: U32, +rev: Bool) -> Array<F32>:
   match dk:
     case 0n:
       conv.f16t.tap(dT, dCi, dout, rst, st, c, n, at, bs, x, anchor, k0,
-        kb, ks, dil, nk)
+        kb, ks, dil, nk, rev)
     case 1n+p0:
       +p = p0
       +h = (1 << p : U32)
       DS.wbs.taps.pair(
         xa => conv.f16t.taps(p, k0, dT, dCi, dout, rst, st, c, n, at, bs,
-          xa, anchor, kb, ks, dil, nk),
+          xa, anchor, kb, ks, dil, nk, rev),
         xb => conv.f16t.taps(p, (k0 + h : U32), dT, dCi, dout, rst, st, c,
-          n, at, bs, xb, anchor, kb, ks, dil, nk),
+          n, at, bs, xb, anchor, kb, ks, dil, nk, rev),
         Array.fork(F32, x))
 
 def conv.f16t.frame(+dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat, +at: U32,
@@ -150,7 +151,7 @@ def conv.f16t.frame(+dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat, +at: U32,
   +t: U32, +nk: U32) -> Array<F32>:
   K.vadd(b, conv.f16t.taps(dk, 0, dT, dCi, dout,
     ((c * nk : U32) * 2 : U32), (nk * 2 : U32), c, n, at, bs, x, t,
-    (0 : U32), (1 : U32), dil, nk))
+    (0 : U32), (1 : U32), dil, nk, True{}))
 
 def conv.f16t.chunk(dTo: Nat, +dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
   +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
@@ -181,7 +182,7 @@ def tconv.f16t.frame(+ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
   +j = (1 << dj : U32)
   K.vadd(b, conv.f16t.taps(dj, 0, dT, dCi, dout,
     ((j * s : U32) * 2 : U32), (((n * j : U32) * s : U32) * 2 : U32),
-    c, n, at, bs, x, q, r, s, (1 : U32), j))
+    c, n, at, bs, x, q, r, s, (1 : U32), j, False{}))
 
 def tconv.f16t.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat,
   +dCi: Nat, +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>,

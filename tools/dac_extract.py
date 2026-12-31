@@ -30,10 +30,10 @@ def read_tensor(f, base, dims, typ, off):
         u = np.frombuffer(raw, dtype="<u2").astype(np.uint32) << 16
         return u.view("<f4")
     if typ == 8:
-        d = np.frombuffer(raw, dtype="<f2", count=n // 32,
-                          strides=34).astype(np.float32)
-        q = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 34)[:, 2:]
-        return (q.view(np.int8).astype(np.float32) * d[:, None]).reshape(-1)
+        blk = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 34)
+        d = blk[:, :2].copy().view("<f2").reshape(-1).astype(np.float32)
+        q = blk[:, 2:].view(np.int8).astype(np.float32)
+        return (q * d[:, None]).reshape(-1)
     raise ValueError(f"dtype {typ} unsupported")
 
 
@@ -97,11 +97,15 @@ def main():
                 pad_to(1.0 / (np.exp(beta) + 1e-9), (pow2(len(a)),)))
         elif name.endswith(".conv.weight"):
             # logical (OC,IC,K); 2-dim (IC,K) means OC=1
+            # taps emitted REVERSED (index k = file tap K-1-k): the bend
+            # convs pair tap index k with lag k*d, but the reference is
+            # cross-correlation (tap k pairs lag (K-1-k)*d), so the pack
+            # carries taps in correlation order.
             if a.ndim == 2:
                 a = a[None, :, :]
             oc, ic, k = a.shape
             w = np.zeros((pow2(k), pow2(oc), pow2(ic)), np.float32)
-            w[:k, :oc, :ic] = np.transpose(a, (2, 0, 1))  # (K,OC,IC)
+            w[:k, :oc, :ic] = np.transpose(a, (2, 0, 1))[::-1]  # (K,OC,IC) rev
             put(name, w)
         elif name.endswith(".conv_t.weight"):
             ic, oc, k = a.shape  # (IC,OC,K) logical

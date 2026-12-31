@@ -163,12 +163,13 @@ def main() -> IO(Unit):
         return x + np.sin(a * x[:, :a.shape[0]]) ** 2 * ib
 
     def cconv(x, w, b, dil):
-        # w logical (OC,IC,K)
+        # w logical (OC,IC,K); cross-correlation like ggml conv_2d_direct:
+        # file tap kk pairs input lag (K-1-kk)*dil.
         T = x.shape[0]
         oc, ic, k = w.shape
         y = np.zeros((T, oc), np.float32)
         for kk in range(k):
-            src = np.arange(T) - kk * dil
+            src = np.arange(T) - (k - 1 - kk) * dil
             m = src >= 0
             y[m] += x[src[m], :ic] @ w[:, :ic, kk].T
         return y + b

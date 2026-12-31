@@ -116,7 +116,10 @@ def main():
     # conv_pre: 1024 -> 1536 k7, sliced to C0 -> C1
     wr = np.transpose(got["tok_dec.dec.0.conv.weight"][sl(C1), sl(C0), :],
                       (2, 0, 1))
-    put("pre_w", tree_pad(wr, (pow2(K_PRE), pow2(C1), pow2(C0))))
+    # conv taps are packed REVERSED (index k = file tap K-1-k): the bend
+    # convs pair tap index k with lag k*d, but the reference decoder is
+    # cross-correlation (tap k pairs lag (K-1-k)*d).
+    put("pre_w", tree_pad(wr[::-1], (pow2(K_PRE), pow2(C1), pow2(C0))))
     pre_b = got["tok_dec.dec.0.conv.bias"][sl(C1)]
     put("pre_b", tree_pad(pre_b, (pow2(C1),)))
 
@@ -142,7 +145,7 @@ def main():
             c1w = np.transpose(c1r, (2, 0, 1))
             c1b = got[p + ".conv1.bias"][sl(co)]
             put(f"b{i}r{r}_c1w",
-                tree_pad(c1w, (pow2(K_RES), pow2(co), pow2(co))))
+                tree_pad(c1w[::-1], (pow2(K_RES), pow2(co), pow2(co))))
             put(f"b{i}r{r}_c1b", tree_pad(c1b, (pow2(co),)))
             a2, ib2 = snake_pack(p + ".act2", sl(co))
             put(f"b{i}r{r}_a2", a2); put(f"b{i}r{r}_ib2", ib2)
@@ -150,7 +153,7 @@ def main():
             c2w = np.transpose(c2r, (2, 0, 1))
             c2b = got[p + ".conv2.bias"][sl(co)]
             put(f"b{i}r{r}_c2w",
-                tree_pad(c2w, (pow2(1), pow2(co), pow2(co))))
+                tree_pad(c2w[::-1], (pow2(1), pow2(co), pow2(co))))
             put(f"b{i}r{r}_c2b", tree_pad(c2b, (pow2(co),)))
             rus.append(((a1[:co], ib1[:co]), c1r, c1b,
                         (a2[:co], ib2[:co]), c2r, c2b, dil))
@@ -162,7 +165,7 @@ def main():
     if tailw.ndim == 2:
         tailw = tailw[None, :, :]
     tailw = np.transpose(tailw[:, sl(C5), :], (2, 0, 1))  # (K,1,C5)
-    put("tail_w", tree_pad(tailw, (pow2(K_POST), 1, pow2(C5))))
+    put("tail_w", tree_pad(tailw[::-1], (pow2(K_POST), 1, pow2(C5))))
     tailb = got["tok_dec.dec.6.conv.bias"][:1]
     put("tail_b", tailb)
 
@@ -182,11 +185,13 @@ def main():
         return y
 
     def cconv(x, w, b, dil):
+        # w is FILE-order (K,OC,IC); cross-correlation: tap kk pairs input
+        # lag (K-1-kk)*dil.
         k, co, ci = w.shape
         y = np.zeros((x.shape[0], co), np.float32)
         for t in range(x.shape[0]):
             for kk in range(k):
-                src = t - kk * dil
+                src = t - (k - 1 - kk) * dil
                 if src >= 0:
                     y[t] += w[kk] @ x[src][:ci]
         return y + b
