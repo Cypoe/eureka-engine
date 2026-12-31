@@ -57,18 +57,18 @@ def wbs.gemv(+dout: Nat, +dCi: Nat, +rb: U32, +at: U32, +bs: Bytes(),
   wbs.gemv.go(dout, dCi, rb, at, bs, x)
 
 # one tap with the causal guard as a real match arm
-def wbs.tap.go(ok: Bool, +dCi: Nat, +dout: Nat, +rb: U32, +at: U32,
+def wbs.tap.go(ok: Bool, +dT: Nat, +dCi: Nat, +dout: Nat, +rb: U32, +at: U32,
   +bs: Bytes(), x: Array<F32>, +src: U32) -> Array<F32>:
   match ok:
     case True{}:
-      wbs.gemv(dout, dCi, rb, at, bs, D.sub(dCi, x, src))
+      wbs.gemv(dout, dCi, rb, at, bs, D.sub(dT, x, src))
     case False{}:
       D.zerov(dout)
 
-def wbs.tap(+dCi: Nat, +dout: Nat, +rb: U32, +at: U32, +bs: Bytes(),
+def wbs.tap(+dT: Nat, +dCi: Nat, +dout: Nat, +rb: U32, +at: U32, +bs: Bytes(),
   x: Array<F32>, +anchor: U32, +k: U32, +dil: U32) -> Array<F32>:
   +lag = (k * dil : U32)
-  wbs.tap.go((lag <= anchor : U32), dCi, dout, rb, at, bs, x,
+  wbs.tap.go((lag <= anchor : U32), dT, dCi, dout, rb, at, bs, x,
     (anchor - lag : U32))
 
 def wbs.taps.pair(fa: Array<F32> -> Array<F32>, fb: Array<F32> -> Array<F32>,
@@ -78,17 +78,17 @@ def wbs.taps.pair(fa: Array<F32> -> Array<F32>, fb: Array<F32> -> Array<F32>,
   K.vadd(a, b)
 
 # sum over 2^dk taps starting at k0; tap block k sits at at + k*OCp*rb
-def wbs.taps(dk: Nat, +k0: U32, +dCi: Nat, +dout: Nat, +rb: U32, +at: U32,
-  +bs: Bytes(), x: Array<F32>, +anchor: U32, +dil: U32) -> Array<F32>:
+def wbs.taps(dk: Nat, +k0: U32, +dT: Nat, +dCi: Nat, +dout: Nat, +rb: U32,
+  +at: U32, +bs: Bytes(), x: Array<F32>, +anchor: U32, +dil: U32) -> Array<F32>:
   match dk:
     case 0n:
-      wbs.tap(dCi, dout, rb, at, bs, x, anchor, k0, dil)
+      wbs.tap(dT, dCi, dout, rb, at, bs, x, anchor, k0, dil)
     case 1n+p0:
       +p = p0
       +h = (1 << p : U32)
       wbs.taps.pair(
-        xa => wbs.taps(p, k0, dCi, dout, rb, at, bs, xa, anchor, dil),
-        xb => wbs.taps(p, (k0 + h : U32), dCi, dout, rb,
+        xa => wbs.taps(p, k0, dT, dCi, dout, rb, at, bs, xa, anchor, dil),
+        xb => wbs.taps(p, (k0 + h : U32), dT, dCi, dout, rb,
           (at + (rb * ((1 << dout : U32) * h : U32) : U32) : U32), bs, xb,
           anchor, dil),
         Array.fork(F32, x))
@@ -96,10 +96,10 @@ def wbs.taps(dk: Nat, +k0: U32, +dCi: Nat, +dout: Nat, +rb: U32, +at: U32,
 # ---- streaming conv -------------------------------------------------------
 
 # one output frame anchored at t: y = b + sum_k W_k . x[t - k*dil]
-def conv.buf.frame(+dk: Nat, +dout: Nat, +dCi: Nat, +at: U32, +rb: U32,
-  +bs: Bytes(), b: Array<F32>, +dil: U32, x: Array<F32>, +t: U32) ->
+def conv.buf.frame(+dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat, +at: U32,
+  +rb: U32, +bs: Bytes(), b: Array<F32>, +dil: U32, x: Array<F32>, +t: U32) ->
   Array<F32>:
-  K.vadd(b, wbs.taps(dk, 0, dCi, dout, rb, at, bs, x, t, dil))
+  K.vadd(b, wbs.taps(dk, 0, dT, dCi, dout, rb, at, bs, x, t, dil))
 
 def conv.buf.tri(fa: Array<F32> -> Array<F32> -> Array<F32>,
   fb: Array<F32> -> Array<F32> -> Array<F32>,
@@ -110,19 +110,19 @@ def conv.buf.tri(fa: Array<F32> -> Array<F32> -> Array<F32>,
   ANode{y0, y1}
 
 # 2^dTo output frames; output frame i anchors at t0*s + i*s input frames
-def conv.buf.chunk(dTo: Nat, +dk: Nat, +dout: Nat, +dCi: Nat, +at: U32,
-  +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32, +dil: U32,
+def conv.buf.chunk(dTo: Nat, +dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
+  +at: U32, +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32, +dil: U32,
   x: Array<F32>, +t0: U32) -> Array<F32>:
   match dTo x:
     case 0n _:
-      conv.buf.frame(dk, dout, dCi, at, rb, bs, b, dil, x, (t0 * s : U32))
+      conv.buf.frame(dk, dT, dout, dCi, at, rb, bs, b, dil, x, (t0 * s : U32))
     case 1n+p0 ANode{xl, xr}:
       +p = p0
       +h = (1 << p : U32)
       conv.buf.tri(
-        bb => xx => conv.buf.chunk(p, dk, dout, dCi, at, rb, bs, bb, s, dil,
+        bb => xx => conv.buf.chunk(p, dk, dT, dout, dCi, at, rb, bs, bb, s, dil,
           xx, t0),
-        bj => xj => conv.buf.chunk(p, dk, dout, dCi, at, rb, bs, bj, s, dil,
+        bj => xj => conv.buf.chunk(p, dk, dT, dout, dCi, at, rb, bs, bj, s, dil,
           xj, (t0 + h : U32)),
         Array.fork(F32, b), Array.fork(F32, x))
     case _ _:
@@ -132,28 +132,28 @@ def conv.buf.chunk(dTo: Nat, +dk: Nat, +dout: Nat, +dCi: Nat, +at: U32,
 
 # output frame u: r = u mod s, q = u/s; y_u = b + sum_j W[r,j] . x[q-j]
 # phase region = J blocks of (OC x IC) rows, phases contiguous.
-def tconv.buf.frame(+ds: Nat, +dj: Nat, +dout: Nat, +dCi: Nat, +at: U32,
-  +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32, x: Array<F32>, +u: U32) ->
-  Array<F32>:
+def tconv.buf.frame(+ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
+  +at: U32, +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32, x: Array<F32>,
+  +u: U32) -> Array<F32>:
   +r = U32.mod(u, s)
   +q = U32.div((u - r : U32), s)
   +ph = (at + (r * (rb * ((1 << dout : U32) * (1 << dj : U32) : U32) : U32) : U32) : U32)
-  K.vadd(b, wbs.taps(dj, 0, dCi, dout, rb, ph, bs, x, q, (1 : U32)))
+  K.vadd(b, wbs.taps(dj, 0, dT, dCi, dout, rb, ph, bs, x, q, (1 : U32)))
 
-def tconv.buf.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dout: Nat, +dCi: Nat,
-  +at: U32, +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
+def tconv.buf.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat,
+  +dCi: Nat, +at: U32, +rb: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
   x: Array<F32>, +u0: U32) -> Array<F32>:
   match dTo x:
     case 0n _:
-      tconv.buf.frame(ds, dj, dout, dCi, at, rb, bs, b, s, x, u0)
+      tconv.buf.frame(ds, dj, dT, dout, dCi, at, rb, bs, b, s, x, u0)
     case 1n+p0 ANode{xl, xr}:
       +p = p0
       +h = (1 << p : U32)
       conv.buf.tri(
-        bb => xx => tconv.buf.chunk(p, ds, dj, dout, dCi, at, rb, bs, bb, s,
-          xx, u0),
-        bj => xj => tconv.buf.chunk(p, ds, dj, dout, dCi, at, rb, bs, bj, s,
-          xj, (u0 + h : U32)),
+        bb => xx => tconv.buf.chunk(p, ds, dj, dT, dout, dCi, at, rb, bs, bb,
+          s, xx, u0),
+        bj => xj => tconv.buf.chunk(p, ds, dj, dT, dout, dCi, at, rb, bs, bj,
+          s, xj, (u0 + h : U32)),
         Array.fork(F32, b), Array.fork(F32, x))
     case _ _:
       x
@@ -181,10 +181,10 @@ def dec.res.buf.go(+dT: Nat, +dC: Nat, +dk: Nat, +dil: U32, +rb: U32,
   +bs: Bytes(), xx: Array<F32> & Array<F32>) -> Array<F32>:
   ((a1o, ib1o), (c1o, c1bo), (a2o, ib2o), (c2o, c2bo)) = ru
   (xs, xp) = xx
-  K.vadd(xs, conv.buf.chunk(dT, 0n, dC, dC, c2o, rb, bs,
+  K.vadd(xs, conv.buf.chunk(dT, 0n, dT, dC, dC, c2o, rb, bs,
     wbs.vec(dC, c2bo, bs), (1 : U32), (1 : U32),
     D.snake(dT, dC,
-      conv.buf.chunk(dT, dk, dC, dC, c1o, rb, bs,
+      conv.buf.chunk(dT, dk, dT, dC, dC, c1o, rb, bs,
         wbs.vec(dC, c1bo, bs), (1 : U32), dil,
         D.snake(dT, dC, xp, wbs.vec(dC, a1o, bs), wbs.vec(dC, ib1o, bs)),
         (0 : U32)),
@@ -212,7 +212,7 @@ def dec.blk.buf(+dTo: Nat, +dTi: Nat, +dCi: Nat, +ds: Nat, +dj: Nat,
   +bs: Bytes(), x: Array<F32>) -> Array<F32>:
   ((sao, sibo), (tco, tcbo), ru0, ru1, ru2) = bw
   y0 = D.snake(dTi, dCi, x, wbs.vec(dCi, sao, bs), wbs.vec(dCi, sibo, bs))
-  y1 = tconv.buf.chunk(dTo, ds, dj, dout, dCi, tco, (4 << dCi : U32), bs,
+  y1 = tconv.buf.chunk(dTo, ds, dj, dTi, dout, dCi, tco, (4 << dCi : U32), bs,
     wbs.vec(dout, tcbo, bs), s, y0, (0 : U32))
   dec.blk.ru.buf(dTo, dout, dk, (4 << dout : U32), ru0, ru1, ru2, bs, y1)
 
@@ -240,7 +240,7 @@ def dec.decode.buf(+dT0: Nat, +dCi0: Nat, +dk: Nat, +ds0: Nat, +ds1: Nat,
   (pw, pb) = pre
   (pa, pib) = post
   (tw, tb) = tail
-  y0 = conv.buf.chunk(dT0, dk, dc1, dCi0, pw, (4 << dCi0 : U32), bs,
+  y0 = conv.buf.chunk(dT0, dk, dT0, dc1, dCi0, pw, (4 << dCi0 : U32), bs,
     wbs.vec(dc1, pb, bs), (1 : U32), (1 : U32), x, (0 : U32))
   y1 = dec.blk.buf(Nat.add(dT0, 3n), dT0, dc1, ds0, dj, dc2, dk, (8 : U32),
     b0, bs, y0)
@@ -252,5 +252,5 @@ def dec.decode.buf(+dT0: Nat, +dCi0: Nat, +dk: Nat, +ds0: Nat, +ds1: Nat,
   y4 = dec.blk.buf(dT4, Nat.add(dT0, 8n), dc4, ds3, dj, dc5, dk, (3 : U32),
     b3, bs, y3)
   y5 = D.snake(dT4, dc5, y4, wbs.vec(dc5, pa, bs), wbs.vec(dc5, pib, bs))
-  conv.buf.chunk(dT4, dk, 0n, dc5, tw, (4 << dc5 : U32), bs,
+  conv.buf.chunk(dT4, dk, dT4, 0n, dc5, tw, (4 << dc5 : U32), bs,
     wbs.vec(0n, tb, bs), (1 : U32), (1 : U32), y5, (0 : U32))
