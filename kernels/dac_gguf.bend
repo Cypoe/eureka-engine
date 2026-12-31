@@ -109,93 +109,94 @@ def f16t.gemv(+dout: Nat, +dCi: Nat, +rst: U32, +st: U32, +c: U32,
 # tap k's dot base is at + (kb + k*ks)*2 bytes; conv: kb=0 ks=1 st=K*2
 # rst=IC*K*2;  conv_t: kb=phase ks=stride st=OC*K*2 rst=K*2
 
-def conv.f16t.tap.go(ok: Bool, +dCi: Nat, +dout: Nat, +rst: U32, +st: U32,
-  +c: U32, +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>,
+def conv.f16t.tap.go(ok: Bool, +dT: Nat, +dCi: Nat, +dout: Nat, +rst: U32,
+  +st: U32, +c: U32, +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>,
   +src: U32) -> Array<F32>:
   match ok:
     case True{}:
-      f16t.gemv(dout, dCi, rst, st, c, n, at, bs, D.sub(dCi, x, src))
+      f16t.gemv(dout, dCi, rst, st, c, n, at, bs, D.sub(dT, x, src))
     case False{}:
       D.zerov(dout)
 
-def conv.f16t.tap(+dCi: Nat, +dout: Nat, +rst: U32, +st: U32, +c: U32,
-  +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>, +anchor: U32,
+def conv.f16t.tap(+dT: Nat, +dCi: Nat, +dout: Nat, +rst: U32, +st: U32,
+  +c: U32, +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>, +anchor: U32,
   +k: U32, +kb: U32, +ks: U32, +dil: U32, +nk: U32) -> Array<F32>:
   +lag = (k * dil : U32)
   conv.f16t.tap.go(Bool.and((lag <= anchor : U32), (k < nk : U32)),
-    dCi, dout, rst, st, c, n,
+    dT, dCi, dout, rst, st, c, n,
     (at + ((kb + (k * ks : U32)) * 2 : U32) : U32), bs, x,
     (anchor - lag : U32))
 
-def conv.f16t.taps(dk: Nat, +k0: U32, +dCi: Nat, +dout: Nat, +rst: U32,
-  +st: U32, +c: U32, +n: U32, +at: U32, +bs: Bytes(), x: Array<F32>,
-  +anchor: U32, +kb: U32, +ks: U32, +dil: U32, +nk: U32) -> Array<F32>:
+def conv.f16t.taps(dk: Nat, +k0: U32, +dT: Nat, +dCi: Nat, +dout: Nat,
+  +rst: U32, +st: U32, +c: U32, +n: U32, +at: U32, +bs: Bytes(),
+  x: Array<F32>, +anchor: U32, +kb: U32, +ks: U32, +dil: U32,
+  +nk: U32) -> Array<F32>:
   match dk:
     case 0n:
-      conv.f16t.tap(dCi, dout, rst, st, c, n, at, bs, x, anchor, k0, kb,
-        ks, dil, nk)
+      conv.f16t.tap(dT, dCi, dout, rst, st, c, n, at, bs, x, anchor, k0,
+        kb, ks, dil, nk)
     case 1n+p0:
       +p = p0
       +h = (1 << p : U32)
       DS.wbs.taps.pair(
-        xa => conv.f16t.taps(p, k0, dCi, dout, rst, st, c, n, at, bs, xa,
-          anchor, kb, ks, dil, nk),
-        xb => conv.f16t.taps(p, (k0 + h : U32), dCi, dout, rst, st, c, n,
-          at, bs, xb, anchor, kb, ks, dil, nk),
+        xa => conv.f16t.taps(p, k0, dT, dCi, dout, rst, st, c, n, at, bs,
+          xa, anchor, kb, ks, dil, nk),
+        xb => conv.f16t.taps(p, (k0 + h : U32), dT, dCi, dout, rst, st, c,
+          n, at, bs, xb, anchor, kb, ks, dil, nk),
         Array.fork(F32, x))
 
-def conv.f16t.frame(+dk: Nat, +dout: Nat, +dCi: Nat, +at: U32, +c: U32,
-  +n: U32, +bs: Bytes(), b: Array<F32>, +dil: U32, x: Array<F32>,
+def conv.f16t.frame(+dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat, +at: U32,
+  +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +dil: U32, x: Array<F32>,
   +t: U32, +nk: U32) -> Array<F32>:
-  K.vadd(b, conv.f16t.taps(dk, 0, dCi, dout,
+  K.vadd(b, conv.f16t.taps(dk, 0, dT, dCi, dout,
     ((c * nk : U32) * 2 : U32), (nk * 2 : U32), c, n, at, bs, x, t,
     (0 : U32), (1 : U32), dil, nk))
 
-def conv.f16t.chunk(dTo: Nat, +dk: Nat, +dout: Nat, +dCi: Nat, +at: U32,
-  +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32, +dil: U32,
-  x: Array<F32>, +t0: U32, +nk: U32) -> Array<F32>:
+def conv.f16t.chunk(dTo: Nat, +dk: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
+  +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
+  +dil: U32, x: Array<F32>, +t0: U32, +nk: U32) -> Array<F32>:
   match dTo:
     case 0n:
-      conv.f16t.frame(dk, dout, dCi, at, c, n, bs, b, dil, x,
+      conv.f16t.frame(dk, dT, dout, dCi, at, c, n, bs, b, dil, x,
         (t0 * s : U32), nk)
     case 1n+p0:
       +p = p0
       +h = (1 << p : U32)
       DS.conv.buf.tri(
-        bb => xx => conv.f16t.chunk(p, dk, dout, dCi, at, c, n, bs, bb, s,
-          dil, xx, t0, nk),
-        bj => xj => conv.f16t.chunk(p, dk, dout, dCi, at, c, n, bs, bj, s,
-          dil, xj, (t0 + h : U32), nk),
+        bb => xx => conv.f16t.chunk(p, dk, dT, dout, dCi, at, c, n, bs, bb,
+          s, dil, xx, t0, nk),
+        bj => xj => conv.f16t.chunk(p, dk, dT, dout, dCi, at, c, n, bs, bj,
+          s, dil, xj, (t0 + h : U32), nk),
         Array.fork(F32, b), Array.fork(F32, x))
 
 # ---- conv_t over raw (IC,OC,K) f16: st = OC*K*2, rst = K*2 ------------
 # output frame u: phase r = u%s, source q = u/s, tap j reads x[q-j]
 # against kernel tap k_src = r + j*s at byte +k_src*2
 
-def tconv.f16t.frame(+ds: Nat, +dj: Nat, +dout: Nat, +dCi: Nat, +at: U32,
-  +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32, x: Array<F32>,
-  +u: U32) -> Array<F32>:
+def tconv.f16t.frame(+ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat, +dCi: Nat,
+  +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
+  x: Array<F32>, +u: U32) -> Array<F32>:
   +r = U32.mod(u, s)
   +q = U32.div((u - r : U32), s)
   +j = (1 << dj : U32)
-  K.vadd(b, conv.f16t.taps(dj, 0, dCi, dout,
+  K.vadd(b, conv.f16t.taps(dj, 0, dT, dCi, dout,
     ((j * s : U32) * 2 : U32), (((n * j : U32) * s : U32) * 2 : U32),
     c, n, at, bs, x, q, r, s, (1 : U32), j))
 
-def tconv.f16t.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dout: Nat, +dCi: Nat,
-  +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>, +s: U32,
-  x: Array<F32>, +u0: U32) -> Array<F32>:
+def tconv.f16t.chunk(dTo: Nat, +ds: Nat, +dj: Nat, +dT: Nat, +dout: Nat,
+  +dCi: Nat, +at: U32, +c: U32, +n: U32, +bs: Bytes(), b: Array<F32>,
+  +s: U32, x: Array<F32>, +u0: U32) -> Array<F32>:
   match dTo:
     case 0n:
-      tconv.f16t.frame(ds, dj, dout, dCi, at, c, n, bs, b, s, x, u0)
+      tconv.f16t.frame(ds, dj, dT, dout, dCi, at, c, n, bs, b, s, x, u0)
     case 1n+p0:
       +p = p0
       +h = (1 << p : U32)
       DS.conv.buf.tri(
-        bb => xx => tconv.f16t.chunk(p, ds, dj, dout, dCi, at, c, n, bs,
-          bb, s, xx, u0),
-        bj => xj => tconv.f16t.chunk(p, ds, dj, dout, dCi, at, c, n, bs,
-          bj, s, xj, (u0 + h : U32)),
+        bb => xx => tconv.f16t.chunk(p, ds, dj, dT, dout, dCi, at, c, n,
+          bs, bb, s, xx, u0),
+        bj => xj => tconv.f16t.chunk(p, ds, dj, dT, dout, dCi, at, c, n,
+          bs, bj, s, xj, (u0 + h : U32)),
         Array.fork(F32, b), Array.fork(F32, x))
 
 # a tensor's region of the GGUF as Bytes (skip reads forward, never lists)
@@ -224,10 +225,10 @@ def dec.res.gg.go(+dT: Nat, +dC: Nat, +dk: Nat, +dil: U32,
   +bs: Bytes(), xx: Array<F32> & Array<F32>) -> Array<F32>:
   ((a1o, ib1o), (c1o, c1b, c1i, c1n), (a2o, ib2o), (c2o, c2b, c2i, c2n)) = ru
   (xs, xp) = xx
-  K.vadd(xs, conv.f16t.chunk(dT, 0n, dC, dC, c2o, c2i, c2n, bs,
+  K.vadd(xs, conv.f16t.chunk(dT, 0n, dT, dC, dC, c2o, c2i, c2n, bs,
     DS.wbs.vec(dC, c2b, bs), (1 : U32), (1 : U32),
     D.snake(dT, dC,
-      conv.f16t.chunk(dT, dk, dC, dC, c1o, c1i, c1n, bs,
+      conv.f16t.chunk(dT, dk, dT, dC, dC, c1o, c1i, c1n, bs,
         DS.wbs.vec(dC, c1b, bs), (1 : U32), dil,
         D.snake(dT, dC, xp, gg.a(dC, a1o, bs), gg.ib(dC, ib1o, bs)),
         (0 : U32), (7 : U32)),
@@ -264,7 +265,7 @@ def dec.blk.gg(+dTo: Nat, +dTi: Nat, +dCi: Nat, +ds: Nat, +dj: Nat,
   +bs: Bytes(), x: Array<F32>) -> Array<F32>:
   ((sao, sibo), (tco, tcbo, tci, tcn), ru0, ru1, ru2) = bw
   y0 = D.snake(dTi, dCi, x, gg.a(dCi, sao, bs), gg.ib(dCi, sibo, bs))
-  y1 = tconv.f16t.chunk(dTo, ds, dj, dout, dCi, tco, tci, tcn, bs,
+  y1 = tconv.f16t.chunk(dTo, ds, dj, dTi, dout, dCi, tco, tci, tcn, bs,
     DS.wbs.vec(dout, tcbo, bs), s, y0, (0 : U32))
   dec.blk.ru.gg(dTo, dout, dk, ru0, ru1, ru2, bs, y1)
 
@@ -305,7 +306,7 @@ def dec.decode.gg(+dT0: Nat, +dCi0: Nat, +dk: Nat, +ds0: Nat, +ds1: Nat,
   (pw, pb, pic, pon) = pre
   (pa, pib) = post
   (tw, tb, tic, ton) = tail
-  y0 = conv.f16t.chunk(dT0, dk, dc1, dCi0, pw, pic, pon, bs,
+  y0 = conv.f16t.chunk(dT0, dk, dT0, dc1, dCi0, pw, pic, pon, bs,
     DS.wbs.vec(dc1, pb, bs), (1 : U32), (1 : U32), x, (0 : U32),
     (7 : U32))
   y1 = dec.blk.gg(Nat.add(dT0, 3n), dT0, dc1, ds0, dj, dc2, dk, (8 : U32),
@@ -318,6 +319,6 @@ def dec.decode.gg(+dT0: Nat, +dCi0: Nat, +dk: Nat, +ds0: Nat, +ds1: Nat,
   y4 = dec.blk.gg(dT4, Nat.add(dT0, 8n), dc4, ds3, dj, dc5, dk, (3 : U32),
     b3, bs, y3)
   y5 = D.snake(dT4, dc5, y4, gg.a(dc5, pa, bs), gg.ib(dc5, pib, bs))
-  conv.f16t.chunk(dT4, dk, 0n, dc5, tw, tic, ton, bs,
+  conv.f16t.chunk(dT4, dk, dT4, 0n, dc5, tw, tic, ton, bs,
     DS.wbs.vec(0n, tb, bs), (1 : U32), (1 : U32), y5, (0 : U32),
     (7 : U32))
